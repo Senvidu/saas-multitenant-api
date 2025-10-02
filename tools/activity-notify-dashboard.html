@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Live Activity & Notification Dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>:root{--gap:14px}body{font-family:system-ui,Segoe UI,Roboto,sans-serif;margin:20px}.grid{display:grid;grid-template-columns:380px 1fr;gap:var(--gap);align-items:start}.card{border:1px solid #ddd;border-radius:12px;padding:14px}.row{display:grid;grid-template-columns:1fr 1fr;gap:var(--gap)}input,textarea{width:100%;padding:8px;border:1px solid #ccc;border-radius:8px;margin-top:6px}button{padding:10px 12px;border:1px solid #bbb;border-radius:10px;background:#fafafa;cursor:pointer}.logs{height:300px;overflow:auto;background:#0b1020;color:#cfe6ff;padding:10px;border-radius:8px;font-family:ui-monospace,Menlo,monospace}.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:12px;border:1px solid #ddd;background:#f7f7f9}.list{display:grid;gap:8px}.item{border:1px solid #eee;padding:8px;border-radius:8px;background:#fff}.muted{color:#666;font-size:12px}</style></head>
+<body>
+<h2>🧪 Live Activity & Notification Dashboard</h2>
+<div class="grid">
+<div class="card">
+  <h3>Connect</h3>
+  <label>API Base</label><input id="apiBase" value="http://localhost:4000/api">
+  <label>Socket URL</label><input id="socketUrl" value="http://localhost:4000">
+  <label>Access Token</label><input id="token" placeholder="access token from /auth/login">
+  <div class="row"><div><label>Company ID</label><input id="companyId"></div><div><label>User ID</label><input id="userId"></div></div>
+  <div style="display:flex;gap:8px;margin-top:10px"><button id="connectBtn">Connect</button><button id="disconnectBtn" disabled>Disconnect</button></div>
+  <div>Status: <span id="status">disconnected</span></div>
+  <h3>Emit</h3>
+  <label>taskAssigned</label><textarea id="taskPayload" rows="5">{ "type":"taskAssigned","companyId":"","userId":"","task":{"title":"Demo Task"} }</textarea><button data-emit="taskAssigned">Emit taskAssigned</button>
+  <label>invoiceIssued</label><textarea id="invoicePayload" rows="5">{ "type":"invoiceIssued","companyId":"","clientId":"ACME","invoice":{"amount":1000} }</textarea><button data-emit="invoiceIssued">Emit invoiceIssued</button>
+  <label>Custom</label><input id="customEvent" placeholder="notification"><textarea id="customPayload" rows="4">{ "message":"Hello" }</textarea><button id="emitCustom">Emit Custom</button>
+  <h3>Activity</h3>
+  <div class="row"><div><label>Interval (ms)</label><input id="intervalMs" value="2000"></div><div style="display:flex;gap:8px;align-items:end"><button id="start">Start</button><button id="stop" disabled>Stop</button></div></div>
+  <button id="loadOnce" style="margin-top:8px">Load Once</button>
+</div>
+<div class="card">
+  <div class="row">
+    <div><h3>📜 Activity</h3><div id="activity" class="list" style="max-height:540px;overflow:auto"></div></div>
+    <div><h3>🔔 Notifications</h3><div id="logs" class="logs"></div></div>
+  </div>
+</div>
+</div>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+let socket,timer; const $=id=>document.getElementById(id);
+const log=(m,o)=>{const t=new Date().toLocaleTimeString();$('logs').innerText+=`[${t}] ${m}\n`; if(o)$('logs').innerText+=JSON.stringify(o,null,2)+"\n"; $('logs').scrollTop=$('logs').scrollHeight;};
+const apiHeaders=()=>({'Content-Type':'application/json','Authorization':'Bearer '+($('token').value||'')});
+async function callApi(path,body){const base=$('apiBase').value.replace(/\/$/,'');const res=await fetch(base+path,{method:'POST',headers:apiHeaders(),body:JSON.stringify(body||{})});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||res.statusText);return data;}
+async function loadActivity(){const base=$('apiBase').value.replace(/\/$/,'');const cid=$('companyId').value;const q=cid?('?companyId='+encodeURIComponent(cid)):"";const res=await fetch(base+'/activity'+q,{headers:apiHeaders()});const list=await res.json();const box=$('activity');box.innerHTML='';list.forEach(item=>{const d=document.createElement('div');d.className='item';const ts=new Date(item.createdAt||Date.now()).toLocaleString();d.innerHTML=`<div><span class="pill">${item.type||'activity'}</span></div><div class="muted">${ts}</div><pre style="white-space:pre-wrap">${JSON.stringify(item.payload||{},null,2)}</pre>`;box.appendChild(d);});}
+$('connectBtn').onclick=()=>{const url=$('socketUrl').value;socket=io(url,{transports:['websocket'],auth:{token:$('token').value||undefined},query:{companyId:$('companyId').value,userId:$('userId').value}});['taskAssigned','invoiceIssued','subscriptionExpiring','notification'].forEach(evt=>socket.on(evt,d=>log('⬅ '+evt,d)));socket.on('connect',()=>{$('status').textContent='connected #'+socket.id;$('disconnectBtn').disabled=false;});socket.on('disconnect',r=>{$('status').textContent='disconnected ('+r+')';});};
+$('disconnectBtn').onclick=()=>{socket&&socket.disconnect();};
+document.querySelectorAll('button[data-emit]').forEach(btn=>{btn.onclick=()=>{const evt=btn.getAttribute('data-emit');let payload={};try{payload=JSON.parse(evt==='taskAssigned'?$('taskPayload').value:$('invoicePayload').value);}catch(e){return alert(e.message);}if($('companyId').value&&!payload.companyId)payload.companyId=$('companyId').value;if($('userId').value&&!payload.userId)payload.userId=$('userId').value;socket.emit(evt,payload);log('➡ '+evt,payload);};});
+$('emitCustom').onclick=()=>{const evt=$('customEvent').value||'notification';let p={};try{p=JSON.parse($('customPayload').value);}catch(e){return alert(e.message);}if($('companyId').value&&!p.companyId)p.companyId=$('companyId').value;if($('userId').value&&!p.userId)p.userId=$('userId').value;socket.emit(evt,p);log('➡ '+evt,p);};
+$('start').onclick=()=>{const ms=parseInt($('intervalMs').value,10)||2000;timer=setInterval(loadActivity,ms);$('start').disabled=true;$('stop').disabled=false;loadActivity();};
+$('stop').onclick=()=>{clearInterval(timer);timer=null;$('start').disabled=false;$('stop').disabled=true;};
+$('loadOnce').onclick=loadActivity;
+</script></body></html>
